@@ -162,6 +162,54 @@ class DailyReportUnitTests(unittest.TestCase):
             self.assertEqual(captured_webhook["url"], "https://hooks.example.test/sentinel")
             self.assertIn("VPS Sentinel Daily Report (2026-12-01)", captured_webhook["body"]["title"])
 
+    def test_slack_webhook_uses_block_kit_payload(self) -> None:
+        cfg = SentinelConfig.from_env(
+            {
+                "SENTINEL_WEBHOOK_URL": "https://hooks.slack.com/services/T000/B000/XXX",
+            }
+        )
+        spike_utc = datetime(2026, 12, 1, 2, 15, tzinfo=timezone.utc)
+        responses = [
+            (288, 1.25, 0.50, 10.0, 2.0, 0.5, 4096, 40.0, 6, 0),
+            (500, 12, 1, 5, 20, 42, 2),
+            [("atelierbusco.com", 500, 12, 1, 5, 20)],
+            [("45.138.12.14", 20, 50, 10, 1)],
+            [(spike_utc, "atelierbusco.com", 5, 100)],
+        ]
+        conn = FakeReportConnection(responses)
+
+        @contextmanager
+        def fake_factory(_config: SentinelConfig):
+            yield conn
+
+        captured: dict[str, object] = {}
+
+        class FakeHTTPResponse:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return None
+
+        def fake_urlopen(req, timeout=10):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return FakeHTTPResponse()
+
+        with mock.patch("src.daily_report.urllib_request.urlopen", side_effect=fake_urlopen):
+            run_daily_report(cfg, report_date=date(2026, 12, 1), conn_factory=fake_factory)
+
+        body = captured["body"]
+        self.assertIsInstance(body, dict)
+        self.assertIn("blocks", body)
+        self.assertEqual(body["blocks"][0]["type"], "header")
+        self.assertIn("VPS Sentinel Daily Report (2026-12-01)", body["text"])
+        serialized = json.dumps(body["blocks"])
+        self.assertIn("atelierbusco.com", serialized)
+        self.assertIn("45.138.12.14", serialized)
+        self.assertIn("```", serialized)
+
 
 if __name__ == "__main__":
     unittest.main()

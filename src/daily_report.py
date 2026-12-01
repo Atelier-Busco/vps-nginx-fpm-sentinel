@@ -409,24 +409,232 @@ def write_report_file(out_path: str | Path, report_text: str) -> None:
     os.replace(tmp_path, path)
 
 
+def _format_aligned_table(headers: list[str], rows: list[list[str]], right_align_cols: set[int]) -> str:
+    """Render a compact monospace table suitable for Slack code blocks."""
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for idx, cell in enumerate(row):
+            widths[idx] = max(widths[idx], len(cell))
+
+    def fmt_row(cells: list[str]) -> str:
+        parts = []
+        for idx, cell in enumerate(cells):
+            if idx in right_align_cols:
+                parts.append(cell.rjust(widths[idx]))
+            else:
+                parts.append(cell.ljust(widths[idx]))
+        return "  ".join(parts)
+
+    sep = "  ".join("-" * w for w in widths)
+    lines = [fmt_row(headers), sep]
+    lines.extend(fmt_row(row) for row in rows)
+    return "```\n" + "\n".join(lines) + "\n```"
+
+
+def build_slack_payload(data: ReportData, config: SentinelConfig) -> dict[str, Any]:
+    """Build a rich Slack Block Kit payload for hooks.slack.com webhooks."""
+    window = data.window
+    host = data.host_summary
+    traffic = data.traffic_totals
+    alerts = evaluate_alerts(data, config)
+    report_day = window.end_local.strftime("%Y-%m-%d")
+    status_emoji = ":rotating_light:" if alerts else ":white_check_mark:"
+    status_label = "ALERT" if alerts else "OK"
+
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "header",
+            "text": {
+                "type": "plain_text",
+                "text": f"VPS Sentinel Daily Report ({report_day})",
+                "emoji": True,
+            },
+        },
+        {
+            "type": "context",
+            "elements": [
+                {
+                    "type": "mrkdwn",
+                    "text": (
+                        f"{status_emoji} *Status:* `{status_label}`  |  "
+                        f"*Window ({window.tz_name}):* `{window.start_local.strftime('%Y-%m-%d %H:%M')}` -> "
+                        f"`{window.end_local.strftime('%Y-%m-%d %H:%M %Z')}`"
+                    ),
+                }
+            ],
+        },
+        {"type": "divider"},
+    ]
+
+    if alerts:
+        alert_lines = "\n".join(f":red_circle: {msg}" for msg in alerts)
+    else:
+        alert_lines = ":large_green_circle: All host, PHP-FPM, and HTTP 5xx metrics remained within thresholds."
+    blocks.append(
+        {
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": f"*Alerts*\n{alert_lines}"},
+        }
+    )
+
+    blocks.append({"type": "divider"})
+    if host["snapshot_count"] == 0:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": "*Host & PHP-FPM Summary*\n_No host snapshots recorded for this reporting window._",
+                },
+            }
+        )
+    else:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": "*Host & PHP-FPM Summary*"},
+                "fields": [
+                    {"type": "mrkdwn", "text": f"*Load 1m (Peak / Avg)*\n`{host['peak_load_1m']:.2f}` / `{host['avg_load_1m']:.2f}`"},
+                    {"type": "mrkdwn", "text": f"*CPU Avg (User / Sys)*\n`{host['avg_cpu_user_pct']:.2f}%` / `{host['avg_cpu_sys_pct']:.2f}%`"},
+                    {"type": "mrkdwn", "text": f"*Lowest RAM Available*\n`{host['min_mem_available_mb']} MiB`"},
+                    {"type": "mrkdwn", "text": f"*Peak Disk Usage*\n`{host['max_disk_used_pct']:.2f}%`"},
+                    {"type": "mrkdwn", "text": f"*PHP-FPM Workers (Peak)*\n`{host['peak_php_fpm_workers']}`"},
+                    {"type": "mrkdwn", "text": f"*pm.max_children Hits*\n`{host['total_php_fpm_max_children_hits']}`"},
+                ],
+            }
+        )
+
+    blocks.append({"type": "divider"})
+    if traffic["total_requests"] == 0:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": "*Traffic Overview*\n_No Nginx traffic rows recorded for this reporting window._",
+                },
+            }
+        )
+    else:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": "*Traffic Overview*"},
+                "fields": [
+                    {"type": "mrkdwn", "text": f"*Total Requests*\n`{traffic['total_requests']:,}`"},
+                    {"type": "mrkdwn", "text": f"*Exploit Probes*\n`{traffic['total_exploit_probes']:,}`"},
+                    {"type": "mrkdwn", "text": f"*HTTP 404 / 499*\n`{traffic['total_404']:,}` / `{traffic['total_499']:,}`"},
+                    {"type": "mrkdwn", "text": f"*HTTP 5xx*\n`{traffic['total_5xx']:,}`"},
+                    {"type": "mrkdwn", "text": f"*Unique Client IPs*\n`{traffic['unique_ips']:,}`"},
+                    {"type": "mrkdwn", "text": f"*Active Virtual Hosts*\n`{traffic['active_vhosts']}`"},
+                ],
+            }
+        )
+
+    if data.top_vhosts:
+        table = _format_aligned_table(
+            ["Virtual Host", "Reqs", "404", "499", "5xx", "Probes"],
+            [
+                [
+                    row["vhost"][:32],
+                    f"{row['total_requests']:,}",
+                    f"{row['status_404']:,}",
+                    f"{row['status_499']:,}",
+                    f"{row['status_5xx']:,}",
+                    f"{row['exploit_probes']:,}",
+                ]
+                for row in data.top_vhosts
+            ],
+            right_align_cols={1, 2, 3, 4, 5},
+        )
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": f"*Top Virtual Hosts*\n{table}"[:2950]},
+            }
+        )
+
+    if data.top_probe_ips:
+        table = _format_aligned_table(
+            ["Client IP", "Probes", "Reqs", "404", "Vhosts"],
+            [
+                [
+                    row["client_ip"],
+                    f"{row['exploit_probes']:,}",
+                    f"{row['total_requests']:,}",
+                    f"{row['status_404']:,}",
+                    str(row["vhosts_targeted"]),
+                ]
+                for row in data.top_probe_ips
+            ],
+            right_align_cols={1, 2, 3, 4},
+        )
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": f"*Top Client IPs by Exploit Probes*\n{table}"[:2950]},
+            }
+        )
+
+    if data.spikes_5xx:
+        table = _format_aligned_table(
+            ["Time (Local)", "Virtual Host", "5xx", "Reqs", "Sev"],
+            [
+                [
+                    _format_local_timestamp(row["window_start"], window.tz_name),
+                    row["vhost"][:28],
+                    str(row["status_5xx"]),
+                    str(row["total_requests"]),
+                    "SPIKE" if row["status_5xx"] >= config.alert_5xx_spike else "WARN",
+                ]
+                for row in data.spikes_5xx
+            ],
+            right_align_cols={2, 3},
+        )
+        blocks.append(
+            {
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": f"*HTTP 5xx Spikes*\n{table}"[:2950]},
+            }
+        )
+
+    fallback_text = (
+        f"VPS Sentinel Daily Report ({report_day}) — {status_label} | "
+        f"Requests: {traffic['total_requests']:,}, 5xx: {traffic['total_5xx']:,}, "
+        f"Probes: {traffic['total_exploit_probes']:,}"
+    )
+    return {
+        "text": fallback_text,
+        "blocks": blocks,
+    }
+
+
 def send_webhook(
     webhook_url: str,
     report_text: str,
     data: ReportData,
+    config: SentinelConfig | None = None,
     timeout: int = 10,
 ) -> int:
-    """POST the daily report as JSON to the configured webhook URL."""
-    payload = {
-        "title": f"VPS Sentinel Daily Report ({data.window.end_local.strftime('%Y-%m-%d')})",
-        "text": report_text,
-        "content": report_text[:1900],
-        "window_start_local": data.window.start_local.isoformat(),
-        "window_end_local": data.window.end_local.isoformat(),
-        "window_start_utc": data.window.start_utc.isoformat(),
-        "window_end_utc": data.window.end_utc.isoformat(),
-        "host_summary": data.host_summary,
-        "traffic_totals": data.traffic_totals,
-    }
+    """POST the daily report as JSON to the configured webhook URL.
+
+    Uses Slack Block Kit automatically for hooks.slack.com endpoints, and a
+    generic JSON payload for other webhooks.
+    """
+    if "hooks.slack.com" in webhook_url.lower() and config is not None:
+        payload: dict[str, Any] = build_slack_payload(data, config)
+    else:
+        payload = {
+            "title": f"VPS Sentinel Daily Report ({data.window.end_local.strftime('%Y-%m-%d')})",
+            "text": report_text,
+            "content": report_text[:1900],
+            "window_start_local": data.window.start_local.isoformat(),
+            "window_end_local": data.window.end_local.isoformat(),
+            "window_start_utc": data.window.start_utc.isoformat(),
+            "window_end_utc": data.window.end_utc.isoformat(),
+            "host_summary": data.host_summary,
+            "traffic_totals": data.traffic_totals,
+        }
     encoded = json.dumps(payload).encode("utf-8")
     req = urllib_request.Request(
         webhook_url,
@@ -477,6 +685,7 @@ def run_daily_report(
             config.webhook_url,
             report_text,
             data,
+            config=config,
             timeout=config.webhook_timeout,
         )
         LOGGER.info("Delivered daily report webhook (HTTP %d)", status_code)
