@@ -1,0 +1,29 @@
+[Unit]
+Description=VPS Nginx/PHP-FPM Sentinel Daily Operational Report
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sentinel
+Group=adm
+WorkingDirectory=/opt/vps-nginx-fpm-sentinel
+EnvironmentFile=/etc/vps-sentinel/sentinel.env
+ExecStart=/opt/vps-nginx-fpm-sentinel/.venv/bin/python3 /opt/vps-nginx-fpm-sentinel/src/daily_report.py
+LogsDirectory=vps-sentinel
+LogsDirectoryMode=0750
+TimeoutStartSec=120
+Nice=10
+StandardOutput=journal
+StandardError=journal
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/log/vps-sentinel

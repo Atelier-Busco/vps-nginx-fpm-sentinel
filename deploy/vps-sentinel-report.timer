@@ -1,0 +1,11 @@
+[Unit]
+Description=Run VPS Nginx/PHP-FPM Sentinel Daily Report at 08:00 America/Santiago
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 America/Santiago
+AccuracySec=30s
+Persistent=true
+Unit=vps-sentinel-report.service
+
+[Install]
+WantedBy=timers.target

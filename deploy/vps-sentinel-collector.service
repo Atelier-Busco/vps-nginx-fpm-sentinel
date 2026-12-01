@@ -1,0 +1,31 @@
+[Unit]
+Description=VPS Nginx/PHP-FPM Sentinel 5-Minute Collector
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sentinel
+Group=adm
+WorkingDirectory=/opt/vps-nginx-fpm-sentinel
+EnvironmentFile=/etc/vps-sentinel/sentinel.env
+ExecStart=/opt/vps-nginx-fpm-sentinel/.venv/bin/python3 /opt/vps-nginx-fpm-sentinel/src/collector.py
+StateDirectory=vps-sentinel
+StateDirectoryMode=0750
+TimeoutStartSec=90
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+StandardOutput=journal
+StandardError=journal
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/vps-sentinel
