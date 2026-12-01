@@ -1,0 +1,24 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python virtual environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.pytest_cache/
+
+# Local runtime state & logs
+state.json
+*.tmp
+*.log
+
+# OS & editor artifacts
+.DS_Store
+.vscode/
+.idea/
