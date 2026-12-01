@@ -23,3 +23,6 @@ state.json
 .vscode/
 .idea/
 .secrets/
+
+# Timelog
+TIMELOG.md

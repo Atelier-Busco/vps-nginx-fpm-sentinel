@@ -1,5 +1,8 @@
 # vps-nginx-fpm-sentinel
 
+[![CI](https://github.com/Atelier-Busco/vps-nginx-fpm-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/Atelier-Busco/vps-nginx-fpm-sentinel/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Lightweight observability and security-probe collector for Ubuntu 24.04 LTS VPS hosts running **Nginx** virtual hosts and **PHP 8.3 FPM**, backed by **PostgreSQL** (`psycopg[binary]`).
 
 - Samples Linux host health (`loadavg`, `/proc/stat`, `/proc/meminfo`, root disk usage, active `php-fpm: pool www` workers, and incremental `reached pm.max_children` warnings) every **5 minutes**.
@@ -174,3 +177,12 @@ python3 -m unittest discover -s tests -v
 - Every SQL statement uses PostgreSQL bound parameters (`%s`); log lines, client IPs, and virtual host names are never interpolated into SQL strings.
 - Zero credentials are stored in source code; keep `/etc/vps-sentinel/sentinel.env` owned by `root:sentinel` with mode `0640`.
 - Systemd services run unprivileged (`User=sentinel`) with `NoNewPrivileges=true`, `PrivateTmp=true`, and `ProtectSystem=strict`.
+
+## Contributing & Security
+
+- See [CONTRIBUTING.md](CONTRIBUTING.md) for local testing and Pull Request guidelines.
+- See [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+
+## License
+
+Released under the [MIT License](LICENSE).
